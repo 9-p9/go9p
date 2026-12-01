@@ -41,6 +41,26 @@ func (srv *Srv) version(req *SrvReq) {
 	req.RespondRversion(conn.Msize, ver)
 }
 
+// reqUser resolves the user named in a Tauth or Tattach message.
+//
+// A plain 9P2000 message carries no n_uname, so Unamenum decodes as 0 and
+// must not be trusted: the user is looked up by name first. Pools that
+// cannot resolve names (OsUsers) fall through to the numeric lookup.
+func (srv *Srv) reqUser(conn *Conn, tc *Fcall) User {
+	if !conn.Dotu && tc.Uname != "" {
+		if user := srv.Upool.Uname2User(tc.Uname); user != nil {
+			return user
+		}
+	}
+	if tc.Unamenum != NOUID || conn.Dotu {
+		return srv.Upool.Uid2User(int(tc.Unamenum))
+	}
+	if tc.Uname != "" {
+		return srv.Upool.Uname2User(tc.Uname)
+	}
+	return nil
+}
+
 func (srv *Srv) auth(req *SrvReq) {
 	tc := req.Tc
 	conn := req.Conn
@@ -55,12 +75,7 @@ func (srv *Srv) auth(req *SrvReq) {
 		return
 	}
 
-	var user User
-	if tc.Unamenum != NOUID || conn.Dotu {
-		user = srv.Upool.Uid2User(int(tc.Unamenum))
-	} else if tc.Uname != "" {
-		user = srv.Upool.Uname2User(tc.Uname)
-	}
+	user := srv.reqUser(conn, tc)
 
 	if user == nil {
 		req.RespondError(Enouser)
@@ -110,12 +125,7 @@ func (srv *Srv) attach(req *SrvReq) {
 		}
 	}
 
-	var user User
-	if tc.Unamenum != NOUID || conn.Dotu {
-		user = srv.Upool.Uid2User(int(tc.Unamenum))
-	} else if tc.Uname != "" {
-		user = srv.Upool.Uname2User(tc.Uname)
-	}
+	user := srv.reqUser(conn, tc)
 
 	if user == nil {
 		req.RespondError(Enouser)
