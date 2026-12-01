@@ -573,3 +573,67 @@ func TestSrvClunkAuth(t *testing.T) {
 		t.Fatalf("AuthDestroy not called")
 	}
 }
+
+// nameUsers is a user pool that knows users by name, like a Plan 9 server.
+type nameUsers struct{}
+
+type nameUser string
+
+func (u nameUser) Name() string          { return string(u) }
+func (u nameUser) Id() int               { return -1 }
+func (u nameUser) Groups() []Group       { return nil }
+func (u nameUser) IsMember(g Group) bool { return false }
+
+func (nameUsers) Uid2User(uid int) User          { return nameUser("by-uid") }
+func (nameUsers) Uname2User(uname string) User   { return nameUser(uname) }
+func (nameUsers) Gid2Group(gid int) Group        { return nil }
+func (nameUsers) Gname2Group(gname string) Group { return nil }
+
+// attachUserOps records the user the server resolved for an attach.
+type attachUserOps struct {
+	testSrvOps
+	user User
+}
+
+func (ops *attachUserOps) Attach(req *SrvReq) {
+	ops.user = req.Fid.User
+	req.RespondRattach(&Qid{Type: QTDIR, Path: 1})
+}
+
+// A plain 9P2000 attach has no n_uname on the wire, so Unamenum decodes as
+// 0. The user must come from the name, not from uid 0.
+func TestSrvAttachUserByName(t *testing.T) {
+	tests := []struct {
+		name  string
+		pool  Users
+		dotu  bool
+		uname string
+		unum  uint32
+		want  string
+	}{
+		{"9P2000 uses the name", nameUsers{}, false, "alice", 0, "alice"},
+		{"9P2000.u uses the uid", nameUsers{}, true, "alice", 7, "by-uid"},
+		{"pool without names falls back to uid", OsUsers, false, "alice", 0, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ops := &attachUserOps{}
+			req := newSrvReq(Tattach, &ops.testSrvOps)
+			req.Conn.Srv.ops = ops
+			req.Conn.Srv.Upool = tt.pool
+			req.Conn.Dotu = tt.dotu
+			req.Tc.Fid = 1
+			req.Tc.Afid = NOFID
+			req.Tc.Uname = tt.uname
+			req.Tc.Unamenum = tt.unum
+
+			req.Conn.Srv.attach(req)
+			if req.Rc.Type != Rattach {
+				t.Fatalf("type = %d, error = %q", req.Rc.Type, req.Rc.Error)
+			}
+			if got := ops.user.Name(); got != tt.want {
+				t.Fatalf("user = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

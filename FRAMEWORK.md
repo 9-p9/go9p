@@ -45,12 +45,14 @@ echo 'hello' > /ai/sessions/$id/ctl
 cat /ai/sessions/$id/ctl
 ```
 
-## Known issue
+## Attach user resolution
 
-On a plain 9P2000 attach (no `n_uname` on the wire), `srv.attach` still
-resolves the user with `Uid2User`, so every client becomes uid 0. `aifs` works
-around it by taking the user from `Tattach.uname`; a fix here would be to only
-use `Unamenum` when the connection speaks 9P2000.u.
+On a plain 9P2000 attach there is no `n_uname` on the wire, and `srv.attach`
+used to resolve the user with `Uid2User(0)`, making every client uid 0. The
+server now looks the user up by name first on non-9P2000.u connections and
+falls back to the numeric lookup for pools that cannot resolve names
+(`OsUsers`, so `ufs` behaves as before). `aifs` pins the upstream module and
+keeps its own equivalent workaround until it moves to this fork.
 
 ## Integration with Other Repos
 
